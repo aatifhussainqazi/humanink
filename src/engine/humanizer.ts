@@ -80,7 +80,6 @@ function stripWatermarksAndPunctuation(
     }
   }
 
-  // Normalize curly quotes & ellipsis
   const curly = out.match(/[“”‘’…]/g);
   if (curly) {
     punctuationNormalized += curly.length;
@@ -90,19 +89,18 @@ function stripWatermarksAndPunctuation(
       .replace(/…/g, '...');
   }
 
-  // Replace AI em-dashes and en-dashes between words with natural punctuation
   out = out.replace(/\s*[—–]\s*/g, () => {
     punctuationNormalized += 1;
     const r = rng();
-    if (r < 0.55) return ', ';
-    if (r < 0.8) return ' - ';
-    return '. ';
+    if (r < 0.5) return ', ';
+    if (r < 0.8) return '. ';
+    return ' - ';
   });
 
   return { text: out, watermarksRemoved, punctuationNormalized };
 }
 
-function applyToneSentenceRewrites(
+function applyStructuralSyntaxRewrite(
   sentence: string,
   tone: HumanizeTone,
   intensity: HumanizeOptions['intensity'],
@@ -111,18 +109,90 @@ function applyToneSentenceRewrites(
   let out = sentence.trim();
   let reshaped = 0;
 
-  // Soften dramatic "X: Y" reveals common in GPT explainers
-  if (intensity !== 'light' && /:\s+[a-z]/.test(out) && !/^https?:/i.test(out)) {
+  if (intensity === 'light') {
+    return { text: out, reshaped };
+  }
+
+  // 1. Break GPT imperative triads: "Push X, take Y, and it Z." -> "If you push X and take Y, it Z." or two sentences
+  const impMatch = out.match(
+    /^(Push|Take|Put|Drop|Give|Hold|Open|Click|Try|Start|Keep|Leave)\s+([^,]+),\s+([^,]+),\s+and\s+(.+)$/i
+  );
+  if (impMatch) {
+    const [, verb, firstObj, secondClause, outcome] = impMatch;
+    const lowerVerb = verb.toLowerCase();
+    const secondLower = secondClause.charAt(0).toLowerCase() + secondClause.slice(1);
+    const outcomeClean = outcome.trim();
+
+    if (tone === 'casual' || rng() < 0.55) {
+      out = `${verb} ${firstObj}. ${secondClause.charAt(0).toUpperCase()}${secondClause.slice(1)}, and ${outcomeClean}`;
+    } else {
+      out = `If you ${lowerVerb} ${firstObj} and ${secondLower}, ${outcomeClean}`;
+    }
+    reshaped += 1;
+  }
+
+  // 2. Invert participial opener templates: "Watching X, Aristotle decided Y..."
+  const partMatch = out.match(/^([A-Z][a-z]+ing)\s+([^,]{6,}),\s+([A-Z][\w-]+)\s+(.+)$/);
+  if (partMatch) {
+    const [, participle, partRest, subject, predicate] = partMatch;
+    const lowerPart = participle.toLowerCase();
+    const pastMap: Record<string, string> = {
+      watching: 'watched',
+      seeing: 'saw',
+      looking: 'looked',
+      using: 'used',
+      noticing: 'noticed',
+      observing: 'observed',
+      studying: 'studied',
+      knowing: 'knew',
+      assuming: 'assumed',
+      thinking: 'thought',
+      following: 'followed',
+      building: 'built',
+      making: 'made',
+      trying: 'tried',
+      running: 'ran',
+      working: 'worked',
+    };
+
+    const finiteVerb = pastMap[lowerPart];
+    if (finiteVerb) {
+      const bridge =
+        tone === 'casual'
+          ? pick(['From that, ', 'So ', 'That led '], rng)
+          : tone === 'academic'
+            ? pick(['Consequently, ', 'From this observation, '], rng)
+            : pick(['From there, ', 'So ', 'Based on what they saw, '], rng);
+
+      if (bridge === 'That led ') {
+        out = `${subject} ${finiteVerb} ${partRest}. After seeing that, ${subject} ${predicate}`;
+      } else if (bridge.startsWith('Based on')) {
+        out = `${subject} ${finiteVerb} ${partRest}. So ${subject} ${predicate}`;
+      } else {
+        out = `${subject} ${finiteVerb} ${partRest}. ${bridge}${subject} ${predicate}`;
+      }
+      reshaped += 1;
+    } else {
+      // General inversion: move participial clause to the end
+      const cleanPred = predicate.replace(/[.!?]+$/, '');
+      const endPunct = predicate.match(/[.!?]+$/)?.[0] ?? '.';
+      out = `${subject} ${cleanPred} after ${lowerPart} ${partRest}${endPunct}`;
+      reshaped += 1;
+    }
+  }
+
+  // 3. Soften dramatic "X: Y" reveals
+  if (/:\s+[a-z]/.test(out) && !/^https?:/i.test(out)) {
     const colonIdx = out.indexOf(': ');
-    if (colonIdx > 12 && colonIdx < out.length - 12) {
+    if (colonIdx > 10 && colonIdx < out.length - 10) {
       const left = out.slice(0, colonIdx);
       const right = out.slice(colonIdx + 2);
       const bridge =
         tone === 'casual'
-          ? pick([' — basically, ', '. Put simply, ', ', meaning '], rng)
+          ? pick(['. Basically, ', '. The idea was that ', ', meaning '], rng)
           : tone === 'academic'
             ? pick([', namely that ', '; specifically, '], rng)
-            : pick(['. Specifically, ', ', meaning ', '. In short, '], rng);
+            : pick(['. Specifically, ', '. That idea was simple: ', ', meaning '], rng);
 
       if (bridge.startsWith('.')) {
         out = `${left}${bridge}${right.charAt(0).toUpperCase()}${right.slice(1)}`;
@@ -133,7 +203,7 @@ function applyToneSentenceRewrites(
     }
   }
 
-  // Rewrite symmetric "Not only X, but also Y" AI constructions
+  // 4. Rewrite symmetric "Not only X, but also Y"
   const notOnlyMatch = out.match(/\bnot only ([^,]+),\s*but also ([^.!?]+)/i);
   if (notOnlyMatch) {
     const [, first, second] = notOnlyMatch;
@@ -145,65 +215,65 @@ function applyToneSentenceRewrites(
     reshaped += 1;
   }
 
-  // Rewrite "This/These + abstract noun" starters in balanced/deep mode
-  if (intensity !== 'light') {
-    if (/^This (?:means|shows|suggests|highlights|demonstrates) that\s+/i.test(out)) {
-      const opener =
-        tone === 'casual'
-          ? pick(['What that really means is ', 'In practice, that shows ', 'Simply put, '], rng)
-          : tone === 'editorial'
-            ? pick(['In practice, that means ', 'Put another way, ', 'That points to a clear takeaway: '], rng)
-            : pick(['In practical terms, ', 'That tells us ', 'Put simply, '], rng);
-      out = out.replace(/^This (?:means|shows|suggests|highlights|demonstrates) that\s+/i, opener);
-      reshaped += 1;
-    }
+  // 5. Rewrite "This/These + abstract verb that" starters
+  if (/^This (?:means|shows|suggests|highlights|demonstrates) that\s+/i.test(out)) {
+    const opener =
+      tone === 'casual'
+        ? pick(['What that really means is ', 'In real life, that shows ', 'Simply put, '], rng)
+        : tone === 'editorial'
+          ? pick(['In practice, that means ', 'Put another way, '], rng)
+          : pick(['In practical terms, ', 'That tells us ', 'Put simply, '], rng);
+    out = out.replace(/^This (?:means|shows|suggests|highlights|demonstrates) that\s+/i, opener);
+    reshaped += 1;
+  }
 
-    // Break overly long sentences (>25 words) to raise burstiness
-    const wc = countWords(out);
-    if (wc >= 25) {
-      const splitCandidates = [', and ', ', while ', ', which ', '; ', ', whereas ', ', because '];
-      for (const sep of splitCandidates) {
-        const idx = out.indexOf(sep);
-        if (idx > 24 && idx < out.length - 20) {
-          const head = out.slice(0, idx).trim();
-          let tail = out.slice(idx + sep.length).trim();
-          if (sep === ', which ') {
-            tail = `That ${tail}`;
-          } else if (sep === ', while ') {
-            tail = `Meanwhile, ${tail}`;
-          } else if (sep === ', and ') {
-            tail = `${pick(['And ', 'Plus, ', ''], rng)}${tail}`;
-          } else if (sep === ', because ') {
-            tail = `That happens because ${tail}`;
-          }
-          out = `${head}. ${tail.charAt(0).toUpperCase()}${tail.slice(1)}`;
-          reshaped += 1;
-          break;
+  // 6. Break symmetric two-clause ", while " / ", whereas " / long ", and " compounds
+  const subParts = splitSentences(out);
+  const rebuiltSubParts: string[] = [];
+
+  for (const part of subParts) {
+    const wc = countWords(part);
+    const splitCandidates =
+      wc >= 18
+        ? [', while ', ', whereas ', ', and ', ', which ', '; ', ', because ']
+        : intensity === 'deep'
+          ? [', while ', ', whereas ', '; ']
+          : [];
+
+    let wasSplit = false;
+    for (const sep of splitCandidates) {
+      const idx = part.indexOf(sep);
+      if (idx > 14 && idx < part.length - 14) {
+        const head = part.slice(0, idx).trim();
+        let tail = part.slice(idx + sep.length).trim();
+
+        if (sep === ', which ') {
+          tail = `That ${tail}`;
+        } else if (sep === ', while ' || sep === ', whereas ') {
+          const contrast =
+            tone === 'casual'
+              ? pick(['At the same time, ', 'On the flip side, ', 'By contrast, '], rng)
+              : pick(['Meanwhile, ', 'At the same time, ', 'On the other hand, '], rng);
+          tail = `${contrast}${tail}`;
+        } else if (sep === ', and ') {
+          tail = `${pick(['And ', 'Plus, ', ''], rng)}${tail}`;
+        } else if (sep === ', because ') {
+          tail = `That happens because ${tail}`;
         }
+
+        rebuiltSubParts.push(`${head}.`, `${tail.charAt(0).toUpperCase()}${tail.slice(1)}`);
+        reshaped += 1;
+        wasSplit = true;
+        break;
       }
+    }
+
+    if (!wasSplit) {
+      rebuiltSubParts.push(part);
     }
   }
 
-  // Deep mode: inject occasional natural conversational openers on mid-paragraph stiff sentences
-  if (intensity === 'deep' && tone !== 'academic') {
-    const wc = countWords(out);
-    if (
-      wc >= 14 &&
-      wc <= 24 &&
-      /^(?:Watching|Seeing|Looking|Studying|Understanding|Knowing)\b/.test(out) &&
-      rng() < 0.65
-    ) {
-      const prefix =
-        tone === 'casual'
-          ? pick(['Think about it: ', 'Notice how ', 'When you look closely, '], rng)
-          : pick(['Look closely, and you notice ', 'At first glance, '], rng);
-      if (prefix.endsWith(': ') || prefix.endsWith(', ')) {
-        out = `${prefix}${out.charAt(0).toLowerCase()}${out.slice(1)}`;
-      }
-      reshaped += 1;
-    }
-  }
-
+  out = rebuiltSubParts.join(' ');
   return { text: out, reshaped };
 }
 
@@ -223,25 +293,26 @@ function shapeBurstinessAcrossParagraph(
     const current = sentences[i];
     const next = sentences[i + 1];
 
-    // If two adjacent sentences are medium-short and similar length, merge some for natural rhythm
     if (next && i > 0) {
       const w1 = countWords(current);
       const w2 = countWords(next);
       const shouldMerge =
         intensity !== 'light' &&
         w1 >= 5 &&
-        w1 <= 13 &&
+        w1 <= 12 &&
         w2 >= 5 &&
-        w2 <= 13 &&
-        !/^(?:However|Still|Plus|Also|But|And|So|Meanwhile|Put|In short)\b/.test(next) &&
-        rng() < (intensity === 'deep' ? 0.45 : 0.3);
+        w2 <= 12 &&
+        !/^(?:However|Still|Plus|Also|But|And|So|Meanwhile|Put|In short|On the flip|At the same)\b/.test(
+          next
+        ) &&
+        rng() < (intensity === 'deep' ? 0.4 : 0.25);
 
       if (shouldMerge) {
         const cleanCurrent = current.replace(/[.!?]+$/, '');
         const connector =
           tone === 'academic'
             ? pick([', and ', '; in turn, '], rng)
-            : pick([', and ', ', so ', ' — and ', ', while '].map((c) => (c.includes('—') ? ', and ' : c)), rng);
+            : pick([', and ', ', so ', ', while '], rng);
         const loweredNext = /^[A-Z][a-z]/.test(next)
           ? next.charAt(0).toLowerCase() + next.slice(1)
           : next;
@@ -293,7 +364,6 @@ export function humanizeText(input: string, options: HumanizeOptions): HumanizeR
   stats.watermarksRemoved = pass1.watermarksRemoved;
   stats.punctuationNormalized = pass1.punctuationNormalized;
 
-  // Process paragraph by paragraph so headings & blank lines stay intact
   const paragraphs = pass1.text.replace(/\r\n/g, '\n').split(/\n{2,}/);
   const processedParagraphs: string[] = [];
 
@@ -302,15 +372,27 @@ export function humanizeText(input: string, options: HumanizeOptions): HumanizeR
     const rebuiltLines: string[] = [];
 
     for (const line of lines) {
-      // Preserve short title/heading lines (no terminal punctuation & <= 14 words)
       const isHeading = !/[.!?]$/.test(line) && countWords(line) <= 14;
       if (isHeading) {
         rebuiltLines.push(line);
         continue;
       }
 
-      // Pass 2: AI cliché & stiff vocabulary replacement
-      let working = line;
+      // Pass 2: Structural syntax rewriting BEFORE lexical swaps so clause templates match cleanly
+      const rawLineSentences = splitSentences(line);
+      const structurallyRewritten: string[] = [];
+      for (const sent of rawLineSentences) {
+        if (options.varyBurstiness) {
+          const sRes = applyStructuralSyntaxRewrite(sent, options.tone, options.intensity, rng);
+          stats.sentencesReshaped += sRes.reshaped;
+          structurallyRewritten.push(...splitSentences(sRes.text));
+        } else {
+          structurallyRewritten.push(sent);
+        }
+      }
+
+      // Pass 3: Phrase & collocation diversification
+      let working = structurallyRewritten.join(' ');
       for (const rule of PHRASE_RULES) {
         const candidates = rule.replacements[options.tone] ?? rule.replacements.natural;
         working = working.replace(rule.pattern, (match, ...groups: string[]) => {
@@ -324,7 +406,7 @@ export function humanizeText(input: string, options: HumanizeOptions): HumanizeR
         });
       }
 
-      // Pass 3: Natural contractions (unless disabled or academic mode on light)
+      // Pass 4: Natural contractions
       const allowContractions =
         options.useContractions && !(options.tone === 'academic' && options.intensity === 'light');
       if (allowContractions) {
@@ -340,18 +422,11 @@ export function humanizeText(input: string, options: HumanizeOptions): HumanizeR
         }
       }
 
-      // Pass 4: Sentence-level rhythm & burstiness shaping
+      // Pass 5: Paragraph burstiness balancing
       let lineSentences = splitSentences(working);
       if (options.varyBurstiness) {
-        const shapedSentences: string[] = [];
-        for (const sent of lineSentences) {
-          const res = applyToneSentenceRewrites(sent, options.tone, options.intensity, rng);
-          stats.sentencesReshaped += res.reshaped;
-          shapedSentences.push(...splitSentences(res.text));
-        }
-
         const merged = shapeBurstinessAcrossParagraph(
-          shapedSentences,
+          lineSentences,
           options.tone,
           options.intensity,
           rng
@@ -374,19 +449,29 @@ export function humanizeText(input: string, options: HumanizeOptions): HumanizeR
 
   const appliedNotes: string[] = [];
   if (stats.watermarksRemoved > 0) {
-    appliedNotes.push(`Stripped ${stats.watermarksRemoved} hidden watermark character${stats.watermarksRemoved > 1 ? 's' : ''}`);
-  }
-  if (stats.aiPhrasesReplaced > 0) {
-    appliedNotes.push(`Rewrote ${stats.aiPhrasesReplaced} AI-favored phrase${stats.aiPhrasesReplaced > 1 ? 's' : ''}`);
-  }
-  if (stats.contractionsApplied > 0) {
-    appliedNotes.push(`Added ${stats.contractionsApplied} natural contraction${stats.contractionsApplied > 1 ? 's' : ''}`);
+    appliedNotes.push(
+      `Stripped ${stats.watermarksRemoved} hidden watermark character${stats.watermarksRemoved > 1 ? 's' : ''}`
+    );
   }
   if (stats.sentencesReshaped > 0) {
-    appliedNotes.push(`Reshaped ${stats.sentencesReshaped} sentence rhythm${stats.sentencesReshaped > 1 ? 's' : ''} for burstiness`);
+    appliedNotes.push(
+      `Restructured ${stats.sentencesReshaped} AI clause template${stats.sentencesReshaped > 1 ? 's' : ''}`
+    );
+  }
+  if (stats.aiPhrasesReplaced > 0) {
+    appliedNotes.push(
+      `Rewrote ${stats.aiPhrasesReplaced} AI phrase${stats.aiPhrasesReplaced > 1 ? 's' : ''} & collocation${stats.aiPhrasesReplaced > 1 ? 's' : ''}`
+    );
+  }
+  if (stats.contractionsApplied > 0) {
+    appliedNotes.push(
+      `Added ${stats.contractionsApplied} natural contraction${stats.contractionsApplied > 1 ? 's' : ''}`
+    );
   }
   if (stats.punctuationNormalized > 0) {
-    appliedNotes.push(`Normalized ${stats.punctuationNormalized} robotic punctuation mark${stats.punctuationNormalized > 1 ? 's' : ''}`);
+    appliedNotes.push(
+      `Normalized ${stats.punctuationNormalized} robotic punctuation mark${stats.punctuationNormalized > 1 ? 's' : ''}`
+    );
   }
   if (appliedNotes.length === 0) {
     appliedNotes.push('Text already looked clean — applied light readability polish');

@@ -606,7 +606,7 @@ export default function App() {
                 <div className="sm:col-span-7">
                   <div className="flex items-center justify-between mb-2">
                     <span className="text-[11px] font-extrabold uppercase tracking-wider text-ink-muted">
-                      Local Signal Readiness Checks
+                      Non-AI Structural Signal Checks
                     </span>
                     <span className="text-[10px] font-bold text-ink-subtle">
                       Burstiness: {hasOutput ? `${liveOutputAudit.burstiness}%` : '--'}
@@ -638,8 +638,9 @@ export default function App() {
                     ))}
                   </div>
                   <p className="mt-2 text-[10px] font-semibold text-ink-subtle leading-snug">
-                    Checks run locally against stylometric proxies (burstiness, clichés, punctuation
-                    &amp; contractions). External third-party detectors may vary.
+                    100% rule-based non-AI rewriting (no LLM). Breaks GPT clause templates,
+                    watermarks &amp; flat rhythm — try <strong>Deep</strong> +{' '}
+                    <strong>2nd Pass</strong> for tougher neural detectors.
                   </p>
                 </div>
               </div>

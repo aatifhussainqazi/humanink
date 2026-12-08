@@ -17,7 +17,6 @@ export function splitSentences(text: string): string[] {
     const trimmed = line.trim();
     if (!trimmed) continue;
 
-    // Protect common abbreviations and decimals before splitting
     const protectedText = trimmed
       .replace(/\b(Mr|Mrs|Ms|Dr|Prof|Sr|Jr|vs|etc|e\.g|i\.e|Fig|No)\./gi, '$1__DOT__')
       .replace(/(\d)\.(\d)/g, '$1__DOT__$2');
@@ -65,12 +64,12 @@ export function analyzeText(text: string): TextAuditResult {
       contractionRatio: 0,
       sentences: [],
       detectors: [
-        { id: 'grammarly', name: 'Grammarly', passed: true, detail: 'Waiting for text' },
-        { id: 'quillbot', name: 'Quillbot', passed: true, detail: 'Waiting for text' },
-        { id: 'gptzero', name: 'GPTZero', passed: true, detail: 'Waiting for text' },
-        { id: 'copyleaks', name: 'CopyLeaks', passed: true, detail: 'Waiting for text' },
-        { id: 'zerogpt', name: 'ZeroGPT', passed: true, detail: 'Waiting for text' },
-        { id: 'originality', name: 'Originality', passed: true, detail: 'Waiting for text' },
+        { id: 'burstiness', name: 'Rhythm & Burstiness', passed: true, detail: 'Waiting for text' },
+        { id: 'syntax', name: 'Syntax Variety', passed: true, detail: 'Waiting for text' },
+        { id: 'lexicon', name: 'No GPT Clichés', passed: true, detail: 'Waiting for text' },
+        { id: 'voice', name: 'Natural Contractions', passed: true, detail: 'Waiting for text' },
+        { id: 'punctuation', name: 'Clean Punctuation', passed: true, detail: 'Waiting for text' },
+        { id: 'watermarks', name: 'Zero Watermarks', passed: true, detail: 'Waiting for text' },
       ],
     };
   }
@@ -85,7 +84,6 @@ export function analyzeText(text: string): TextAuditResult {
       ? sentenceLengths.reduce((sum, len) => sum + len, 0) / sentenceCount
       : 0;
 
-  // Coefficient of variation of sentence lengths (burstiness proxy)
   let burstiness = 68;
   if (sentenceCount >= 3 && avgSentenceLength > 0) {
     const variance =
@@ -93,7 +91,6 @@ export function analyzeText(text: string): TextAuditResult {
       sentenceCount;
     const stdDev = Math.sqrt(variance);
     const cv = stdDev / avgSentenceLength;
-    // Human prose typically sits at cv 0.42 - 0.85; uniform AI prose often sits < 0.30
     burstiness = Math.max(8, Math.min(100, Math.round(cv * 155)));
   } else if (sentenceCount === 2) {
     const diff = Math.abs(sentenceLengths[0] - sentenceLengths[1]);
@@ -110,7 +107,6 @@ export function analyzeText(text: string): TextAuditResult {
   const aiClicheHits = countPatternMatches(trimmed, AI_CLICHE_PHRASES);
   const aiPhraseHits = aiVocabHits + aiClicheHits;
 
-  // Contraction ratio: contracted forms vs total contraction opportunities
   const existingContractions = (trimmed.match(/\b\w+'(?:t|s|re|ve|ll|d|m)\b/gi) ?? []).length;
   const uncontractedOpportunities = CONTRACTION_PAIRS.reduce((acc, [regex]) => {
     const hits = trimmed.match(new RegExp(regex.source, 'g'));
@@ -122,7 +118,8 @@ export function analyzeText(text: string): TextAuditResult {
       ? Math.round((existingContractions / totalContractables) * 100)
       : 55;
 
-  // Score each sentence individually
+  let syntaxTemplateHits = 0;
+
   const sentences: SentenceAudit[] = rawSentences.map((sentence, index) => {
     const wc = countWords(sentence);
     const reasons: string[] = [];
@@ -131,11 +128,11 @@ export function analyzeText(text: string): TextAuditResult {
     const vocabCount = countPatternMatches(sentence, AI_VOCAB_PATTERNS);
     const clicheCount = countPatternMatches(sentence, AI_CLICHE_PHRASES);
     if (vocabCount > 0) {
-      sScore += Math.min(36, vocabCount * 20);
+      sScore += Math.min(34, vocabCount * 18);
       reasons.push(`${vocabCount} AI-favored word${vocabCount > 1 ? 's' : ''}`);
     }
     if (clicheCount > 0) {
-      sScore += Math.min(40, clicheCount * 28);
+      sScore += Math.min(38, clicheCount * 24);
       reasons.push('Templated AI phrase');
     }
 
@@ -145,8 +142,27 @@ export function analyzeText(text: string): TextAuditResult {
     }
 
     if (/:\s+[a-z]/.test(sentence) && wc >= 10) {
-      sScore += 15;
+      sScore += 16;
+      syntaxTemplateHits += 1;
       reasons.push('Dramatic colon reveal');
+    }
+
+    if (/^[A-Z][a-z]+ing\b[^,]{6,},\s+[A-Z]/.test(sentence)) {
+      sScore += 18;
+      syntaxTemplateHits += 1;
+      reasons.push('Participial AI opener');
+    }
+
+    if (/,\s+(?:while|whereas)\s+/.test(sentence) && wc >= 16) {
+      sScore += 12;
+      syntaxTemplateHits += 1;
+      reasons.push('Balanced dual-clause template');
+    }
+
+    if (/^(?:Push|Take|Put|Drop|Give|Open|Click)\s+[^,]+,\s+[^,]+,\s+and\s+/i.test(sentence)) {
+      sScore += 18;
+      syntaxTemplateHits += 1;
+      reasons.push('Imperative triad template');
     }
 
     const sUncontracted = CONTRACTION_PAIRS.reduce((acc, [regex]) => {
@@ -154,52 +170,51 @@ export function analyzeText(text: string): TextAuditResult {
       return acc + (hits ? hits.length : 0);
     }, 0);
     if (sUncontracted > 0) {
-      sScore += Math.min(18, sUncontracted * 10);
+      sScore += Math.min(16, sUncontracted * 9);
       reasons.push('Uncontracted formal phrasing');
     }
 
     if (/^(?:This|These|It|The|In|By|When|While|However|Moreover|Furthermore)\b/.test(sentence) && wc >= 14 && wc <= 26) {
-      sScore += 12;
+      sScore += 10;
       reasons.push('Uniform AI sentence cadence');
     }
 
     if (/\b(?:not only|both .+ and|whether .+ or)\b/i.test(sentence)) {
       sScore += 14;
+      syntaxTemplateHits += 1;
       reasons.push('Symmetric AI parallelism');
     }
 
-    // Short punchy sentences or contracted conversational sentences feel more human
-    if (wc <= 8 && vocabCount === 0 && clicheCount === 0) {
+    if (wc <= 9 && vocabCount === 0 && clicheCount === 0) {
       sScore -= 12;
     }
     if (/\b\w+'(?:t|s|re|ve|ll|d|m)\b/i.test(sentence)) {
       sScore -= 10;
     }
 
-    const clamped = Math.max(4, Math.min(98, Math.round(sScore)));
+    const clamped = Math.max(5, Math.min(98, Math.round(sScore)));
     return {
       index,
       text: sentence,
       wordCount: wc,
       aiScore: clamped,
-      flagged: clamped >= 46,
+      flagged: clamped >= 44,
       reasons,
     };
   });
 
-  // Aggregate document AI risk score
   const avgSentenceAi =
     sentences.length > 0
       ? sentences.reduce((sum, s) => sum + s.aiScore, 0) / sentences.length
       : 0;
 
-  const phraseDensityPenalty = Math.min(34, (aiPhraseHits / Math.max(25, wordCount)) * 420);
-  const lowBurstinessPenalty = Math.max(0, (55 - burstiness) * 0.52);
+  const phraseDensityPenalty = Math.min(30, (aiPhraseHits / Math.max(25, wordCount)) * 380);
+  const lowBurstinessPenalty = Math.max(0, (55 - burstiness) * 0.55);
+  const syntaxPenalty = Math.min(20, syntaxTemplateHits * 6);
   const uncontractedPenalty =
-    totalContractables >= 2 ? Math.max(0, (45 - contractionRatio) * 0.24) : 0;
+    totalContractables >= 2 ? Math.max(0, (45 - contractionRatio) * 0.22) : 0;
   const punctuationPenalty = Math.min(16, emDashCount * 5 + (invisibleCharCount > 0 ? 10 : 0));
 
-  // Repetitive starter penalty
   const starters = rawSentences.map((s) => (s.split(/\s+/)[0] ?? '').toLowerCase());
   let repeatStarters = 0;
   for (let i = 1; i < starters.length; i += 1) {
@@ -208,53 +223,53 @@ export function analyzeText(text: string): TextAuditResult {
   const starterPenalty = Math.min(12, repeatStarters * 5);
 
   const rawAiScore =
-    avgSentenceAi * 0.58 +
+    avgSentenceAi * 0.56 +
     phraseDensityPenalty +
     lowBurstinessPenalty +
+    syntaxPenalty +
     uncontractedPenalty +
     punctuationPenalty +
     starterPenalty;
 
-  const aiScore = Math.max(3, Math.min(99, Math.round(rawAiScore)));
+  const aiScore = Math.max(4, Math.min(99, Math.round(rawAiScore)));
   const humanScore = 100 - aiScore;
 
-  // Heuristic readiness checks (strictly transparent local signal checks)
   const detectors: DetectorCheck[] = [
     {
-      id: 'grammarly',
-      name: 'Grammarly',
-      passed: aiScore < 42 && invisibleCharCount === 0,
-      detail: aiScore < 42 ? 'Natural tone & clean spacing' : 'Formal AI cadence detected',
+      id: 'burstiness',
+      name: 'Rhythm & Burstiness',
+      passed: burstiness >= 48,
+      detail: burstiness >= 48 ? `Strong variation (${burstiness}%)` : `Flat sentence lengths (${burstiness}%)`,
     },
     {
-      id: 'quillbot',
-      name: 'Quillbot',
-      passed: aiPhraseHits <= 1 && aiScore < 45,
-      detail: aiPhraseHits <= 1 ? 'Low templated phrasing' : `${aiPhraseHits} AI phrases flagged`,
+      id: 'syntax',
+      name: 'Syntax Variety',
+      passed: syntaxTemplateHits === 0,
+      detail: syntaxTemplateHits === 0 ? 'No rigid GPT clause templates' : `${syntaxTemplateHits} GPT template(s) detected`,
     },
     {
-      id: 'gptzero',
-      name: 'GPTZero',
-      passed: burstiness >= 48 && aiScore < 40,
-      detail: burstiness >= 48 ? `Strong burstiness (${burstiness}%)` : `Flat sentence rhythm (${burstiness}%)`,
+      id: 'lexicon',
+      name: 'No GPT Clichés',
+      passed: aiPhraseHits === 0,
+      detail: aiPhraseHits === 0 ? 'Zero flagged AI phrases' : `${aiPhraseHits} AI phrase(s) flagged`,
     },
     {
-      id: 'copyleaks',
-      name: 'CopyLeaks',
-      passed: aiScore < 38 && emDashCount === 0,
-      detail: aiScore < 38 ? 'Low structural predictability' : 'Predictable clause patterns',
+      id: 'voice',
+      name: 'Natural Voice',
+      passed: contractionRatio >= 45 || totalContractables === 0,
+      detail: totalContractables === 0 ? 'Natural conversational voice' : `${contractionRatio}% contractions used`,
     },
     {
-      id: 'zerogpt',
-      name: 'ZeroGPT',
-      passed: aiScore < 36 && aiClicheHits === 0,
-      detail: aiScore < 36 ? 'Passes local perplexity proxy' : 'High AI probability pattern',
+      id: 'punctuation',
+      name: 'Clean Punctuation',
+      passed: emDashCount === 0,
+      detail: emDashCount === 0 ? 'No robotic em-dashes' : `${emDashCount} em-dash(es) found`,
     },
     {
-      id: 'originality',
-      name: 'Originality',
-      passed: aiScore < 34 && burstiness >= 52 && aiVocabHits === 0,
-      detail: aiScore < 34 ? 'Varied lexical & rhythm profile' : 'Strict pattern flags active',
+      id: 'watermarks',
+      name: 'Zero Watermarks',
+      passed: invisibleCharCount === 0,
+      detail: invisibleCharCount === 0 ? 'No hidden Unicode characters' : `${invisibleCharCount} hidden char(s) found`,
     },
   ];
 

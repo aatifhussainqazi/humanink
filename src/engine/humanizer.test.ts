@@ -52,11 +52,13 @@ describe('HumanInk engine', () => {
     expect(res.humanized.toLowerCase()).not.toContain('delve into');
     expect(res.humanized.toLowerCase()).not.toContain('utilize');
     expect(res.humanized).not.toMatch(/,[.!?]/);
+    expect(res.humanized).not.toMatch(/^Watching things/m);
+    expect(res.stats.sentencesReshaped).toBeGreaterThanOrEqual(2);
     expect(res.afterAudit.aiScore).toBeLessThan(res.beforeAudit.aiScore);
     expect(res.stats.aiPhrasesReplaced).toBeGreaterThanOrEqual(4);
   });
 
-  it('flags AI phrases and em-dashes in sentence-level audit', () => {
+  it('flags participial openers, imperative triads, and AI phrases in sentence audit', () => {
     const audit = analyzeText(
       `Moreover, it is worth noting that we must delve into this multifaceted landscape — without delay.`
     );
